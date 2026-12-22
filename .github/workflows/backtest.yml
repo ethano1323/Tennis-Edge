@@ -1,0 +1,55 @@
+name: Backtest
+on:
+  workflow_dispatch:
+    inputs:
+      chain:
+        description: "Leave at 0 (the workflow counts its own restarts)"
+        default: "0"
+permissions:
+  contents: write
+  actions: write
+concurrency: backtest
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q -r requirements.txt
+      - name: Load saved odds
+        uses: actions/cache/restore@v4
+        with:
+          path: cache
+          key: odds-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: odds-
+      - name: Pull odds
+        id: pull
+        env:
+          ODDSPAPI_KEY: ${{ secrets.ODDSPAPI_KEY }}
+        run: python -u scripts/pull.py
+      - name: Keep odds for the next run
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: cache
+          key: odds-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Continue the pull in a new run
+        if: steps.pull.outputs.more == 'true' && fromJSON(github.event.inputs.chain || '0') < 8
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEXT: ${{ github.event.inputs.chain || '0' }}
+        run: gh workflow run backtest.yml --ref "${{ github.ref_name }}" -f chain=$((NEXT + 1))
+      - name: Backtest
+        run: python -u scripts/backtest.py
+      - name: Save report
+        run: |
+          cat reports/backtest.md >> "$GITHUB_STEP_SUMMARY"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add reports
+          git diff --cached --quiet || git commit -m "Backtest report"
+          git pull --rebase -q
+          git push
