@@ -124,14 +124,17 @@ def bets_for(rule, mk, m, odds, fair, model):
                     ev = pp * t[s] - 1
                     if ev >= 0: okay[(fam, s)].add(book)
                     if thr <= ev <= CAP and ev > best.get(fam, (0,))[0]:
-                        best[fam] = (ev, book, mid, line, s, t[s], t[2 + s], pp)
-        for fam, (ev, book, mid, line, s, price, age, pp) in best.items():
+                        end = sides[s][OFF[0]]
+                        pin = odds[r.fx]["pinnacle"].get(mid) if src == "sharp" else None
+                        best[fam] = (ev, book, mid, line, s, t[s], t[2 + s], pp, bool(end and end[0] >= t[s] - 1e-6),
+                                     max(x[OFF[off]][1] for x in pin) if pin else np.nan)
+        for fam, (ev, book, mid, line, s, price, age, pp, held, sharp_age) in best.items():
             res = settle(r, fam, line, s, book)
             c = fair[(r.fx, 0)].get(mid)
             if c is None and src == "model": c = model(r, 0, fam, line)
             out.append(dict(rule=rule, fx=r.fx, date=r.start, tour=r.tour, event=r.event, p1=r.p1, p2=r.p2, market=fam,
                             side=("P1", "P2")[s] if fam in ("Moneyline", "Set spread", "Game spread") else ("Over", "Under")[s],
-                            line=line, book=book, price=price, fair=pp, ev=ev, age=age, backed=len(okay[(fam, s)]) > 1, result=res,
+                            line=-line if s == 1 and "spread" in fam else line, book=book, price=price, fair=pp, ev=ev, age=age, sharp_age=sharp_age, held=held, backed=len(okay[(fam, s)]) > 1, result=res,
                             pnl=0. if res is None else price - 1 if res else -1.,
                             close_ev=None if c is None else (c if s == 0 else 1 - c) * price - 1))
     return pd.DataFrame(out)
@@ -275,12 +278,28 @@ def main():
           "PROMISING = 100+ bets, both halves profitable, z 1.5+, positive vs. close. STRONG = the same with z 2.5+.", ""]
     d = allb[allb.rule == "R1 (main)"] if len(allb) else allb
     if len(d):
+        g = d[d.result.notna()]
+        if len(g) > 1:
+            z = (g.result.sum() - g.fair.sum()) / np.sqrt((g.fair * (1 - g.fair)).sum())
+            top = g.pnl.sort_values().iloc[:-5].mean() if len(g) > 20 else np.nan
+            H += ["## Skill or luck? (main rule)", "", "| Check | Result |", "|---|---|",
+                  f"| Wins: actual vs. expected from Pinnacle's fair price | {g.result.sum():.0f} vs. {g.fair.sum():.1f} (z {z:+.1f}) |",
+                  f"| ROI you could plan on (average EV at bet) | {pc(g.ev.mean())} |", f"| ROI you got | {pc(g.pnl.mean())} |",
+                  f"| ROI without the 5 biggest wins | {pc(top)} |", "",
+                  "Actual ROI far above the planned ROI is good luck, not extra edge.", ""]
         H += ["## Main rule breakdown", "", "| Split | Bets | ROI ± SE | EV vs. close |", "|---|---|---|---|"]
         cuts = [(MY_BOOKS[b], d.book == b) for b in MY_BOOKS] + [(t, d.tour == t) for t in ("ATP", "WTA")] + [
-            ("Another of your books also at fair or better", d.backed), ("Only one book off (likelier a bad price)", ~d.backed), ("Price under 1 hour old", d.age < 60), ("Price 1-6 hours old", (d.age >= 60) & (d.age < 360)), ("Price 6+ hours old", d.age >= 360),
+            ("Another of your books also at fair or better", d.backed), ("Only one book off (likelier a bad price)", ~d.backed), ("Same price or better still there at the start", d.held), ("Price gone or worse at the start", ~d.held),
+            ("Pinnacle price under 1 hour old", d.sharp_age < 60), ("Pinnacle price 1+ hours old (gap may be fake)", d.sharp_age >= 60), ("Price under 1 hour old", d.age < 60), ("Price 1-6 hours old", (d.age >= 60) & (d.age < 360)), ("Price 6+ hours old", d.age >= 360),
             ("Underdog price (over 2.00)", d.price > 2), ("Favorite price (2.00 or less)", d.price <= 2)]
         for nm, mask in cuts:
             s = stats(d[mask]); H.append(f"| {nm} | {s[0]} | {pc(s[1])} ± {pc(s[2], '')} | {pc(d[mask].close_ev.astype(float).mean())} |")
+        H.append("")
+    x = allb[allb.rule == "M1"] if len(allb) else allb
+    if len(x):
+        H += ["## Serve-model bets (M1) by price", "", "| Price | Bets | ROI ± SE | EV vs. close |", "|---|---|---|---|"]
+        for nm, mask in (("Under 1.60", x.price < 1.6), ("1.60 to 3.00", (x.price >= 1.6) & (x.price <= 3)), ("Over 3.00 (small model errors look like big edges)", x.price > 3)):
+            s = stats(x[mask]); H.append(f"| {nm} | {s[0]} | {pc(s[1])} ± {pc(s[2], '')} | {pc(x[mask].close_ev.astype(float).mean())} |")
         H.append("")
     H += ["## Is Pinnacle's fair price accurate? (at the close)", "", "| Market | Side | Lines | Fair | Actual |", "|---|---|---|---|---|"]
     B = []
