@@ -1,0 +1,56 @@
+name: Monthly retest
+on:
+  schedule:
+    - cron: "23 17 8 * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: retest
+jobs:
+  retest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q -r requirements.txt
+      - name: Load saved progress
+        uses: actions/cache/restore@v4
+        with:
+          path: cache
+          key: retest-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: retest-
+      - name: Test last month
+        env:
+          ODDSPAPI_KEY: ${{ secrets.ODDSPAPI_KEY }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: python -u scripts/retest.py
+      - name: Keep progress
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: cache
+          key: retest-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Save report
+        if: always()
+        run: |
+          [ -f reports/retest.md ] || exit 0
+          cat reports/retest.md >> "$GITHUB_STEP_SUMMARY"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          mkdir -p /tmp/keep && cp -r reports/retest reports/retest.md /tmp/keep/
+          for try in 1 2 3; do
+            git fetch -q origin "${{ github.ref_name }}"
+            git reset -q --hard FETCH_HEAD
+            mkdir -p reports && cp -r /tmp/keep/. reports/
+            git add reports/retest reports/retest.md
+            git diff --cached --quiet && exit 0
+            git commit -q -m "Monthly retest"
+            git push -q origin "HEAD:${{ github.ref_name }}" && exit 0
+            sleep 5
+          done
+          exit 1
