@@ -1,5 +1,34 @@
 # Tennis-Edge (ATP + WTA)
 
+**Status: shelved, with a hands-off 2027 retest.** The 2026 backtest did not prove an edge (main rule: 436 bets, +6.7% ± 5.5%, z 1.2). There is no site and nothing to bet.
+
+## Monthly retest
+On the 8th of each month, *Monthly retest* pulls last month's stored odds, applies the frozen 2026 rules to the new matches, and updates `reports/retest.md`. It takes up to about 2 hours and 6 of the 250 monthly OddsPapi requests.
+
+**Setup (about 5 minutes)**
+1. Upload `retest.py` into the `scripts` folder, and replace `README.md`.
+2. Add file → Create new file → `.github/workflows/retest.yml` → paste the contents of `retest.yml` → Commit.
+3. Actions → Monthly retest → Run workflow. It should finish in about a minute and say *TOO EARLY*.
+4. Optional: add a `DISCORD_WEBHOOK_URL` secret for a short monthly message.
+
+**When to look:** after the January 8, 2028 run, which completes the season.
+
+| Final verdict | Meaning |
+|---|---|
+| REVISIT | 100+ new bets, profitable, positive vs. Pinnacle's close, both-season z 1.5+. Consider a paper-trading site |
+| UNCLEAR | Profitable, but both-season z under 1.5 |
+| STOP | The main rule lost money on new matches |
+
+| Problem | Fix |
+|---|---|
+| A month's run fails | Run it again. It catches up on every missed month by itself |
+| GitHub emails that the schedule was disabled | Actions → Monthly retest → Enable workflow |
+| `TennisMyLife ... file did not download` on every try | The 2027 file may have a different name. Tell Claude |
+
+---
+
+# How the 2026 backtest was run
+
 **Phase 1: 2026 season backtest.** Do your seven books' prices beat Pinnacle's fair price, and would betting those gaps have paid?
 
 ## Upgrade from the data check (about 5 minutes)
@@ -45,6 +74,7 @@ One season cannot prove an edge. The best outcome is a paper-trading candidate. 
 | Problem | Fix |
 |---|---|
 | It stops before *Pull complete* and does not restart | Run the workflow again. Pulled odds are kept for 7 days |
+| `CONFLICT` or `Could not apply` in *Save report* | Fixed Dec 22, 2026. Replace `.github/workflows/backtest.yml` with the current version and run again; saved odds are reused |
 | `OddsPapi stopped answering` | Wait a few hours, then run it again |
 | `Continue the pull` step fails (403) | Settings → Actions → General → Read and write → Save, then run it again |
 | `unknown side names` or anything else | Send Claude the last 15 lines of the red step |
